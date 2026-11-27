@@ -1195,7 +1195,7 @@ function closeCartPanel() {
    так: сайт не віддає CORS-заголовків, шукати картки "наживо" з браузера неможливо.
    ?v= у адресі — service worker віддає статику кеш-спершу, без зміни адреси користувачі
    довго бачили б стару копію після оновлення файлу; міняти разом із файлом. */
-const SITE_LINKS_FILE = 'data/site-links.json?v=20261118-1';   // +4 картки DXK (поза прайсом, 2026-11-18)
+const SITE_LINKS_FILE = 'data/site-links.json?v=20261127-1';   // +4 картки DXK (поза прайсом, 2026-11-18)
 
 let siteLinks = null;          // null — ще не вантажили, об'єкт — готово, false — не вдалось
 let siteLinksPromise = null;

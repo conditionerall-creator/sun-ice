@@ -217,10 +217,42 @@ assert.ok(S.elsewhereSet({ mode: 'user', elsewhere: ['A-W/B-W'] }, [])['B-W'], '
 
 // --- свіжість ---
 const t0 = Date.parse('2026-10-02T10:10:00Z');
-assert.equal(S.freshness(data, t0, t0).state, 'fresh');
-assert.equal(S.freshness(data, t0, t0 + 60 * 60000).state, 'aging');
-assert.equal(S.freshness(data, t0, t0 + 120 * 60000).state, 'stale');
 assert.equal(S.freshness({ ...data, last_success_at: null }, t0, t0).state, 'none');
+// 1С вивантажує кожні 2 год із 07:00 до 23:00 за Києвом. Свіжість — «чи прийшло чергове за розкладом»:
+// fresh до «черга + 15 хв», aging до «черга + 30 хв», далі stale. Ніч збоєм не є.
+const at = (successIso, nowIso) => {
+  const now = Date.parse(nowIso);
+  return S.freshness({ ...data, last_success_at: successIso, server_now: nowIso }, now, now).state;
+};
+// зима, Київ = UTC+2
+assert.equal(at('2026-11-27T07:00:16+02:00', '2026-11-27T08:55:00+02:00'), 'fresh', 'майже 2 год, але чергове ще не мало прийти');
+assert.equal(at('2026-11-27T07:00:16+02:00', '2026-11-27T09:14:00+02:00'), 'fresh');
+assert.equal(at('2026-11-27T07:00:16+02:00', '2026-11-27T09:20:00+02:00'), 'aging', 'чергове запізнюється');
+assert.equal(at('2026-11-27T07:00:16+02:00', '2026-11-27T09:31:00+02:00'), 'stale', 'чергове пропущене');
+// ніч: після 23:00 наступне лише о 07:00
+assert.equal(at('2026-11-26T23:00:19+02:00', '2026-11-27T03:00:00+02:00'), 'fresh', 'уночі вивантажень немає за розкладом');
+assert.equal(at('2026-11-26T23:00:19+02:00', '2026-11-27T07:14:00+02:00'), 'fresh');
+assert.equal(at('2026-11-26T23:00:19+02:00', '2026-11-27T07:31:00+02:00'), 'stale', 'ранкове не прийшло');
+// пропущене вечірнє не «пробачається» ніччю
+assert.equal(at('2026-11-26T21:00:15+02:00', '2026-11-27T02:00:00+02:00'), 'stale', 'о 23:00 нічого не прийшло');
+// позачергова відправка (13.11 об 11:17) — чергове о 13:00
+assert.equal(at('2026-11-13T11:17:32+02:00', '2026-11-13T13:10:00+02:00'), 'fresh');
+assert.equal(at('2026-11-13T11:17:32+02:00', '2026-11-13T13:31:00+02:00'), 'stale');
+// прийшло за кілька хвилин ДО свого часу (годинники розходяться) — цей слот уже закрито
+assert.equal(at('2026-11-27T08:58:00+02:00', '2026-11-27T10:00:00+02:00'), 'fresh');
+// літо, Київ = UTC+3
+assert.equal(at('2026-07-10T23:00:20+03:00', '2026-07-11T07:10:00+03:00'), 'fresh');
+assert.equal(at('2026-07-10T23:00:20+03:00', '2026-07-11T07:31:00+03:00'), 'stale');
+// ніч переведення годинника (25.10.2026, +3 → +2)
+assert.equal(at('2026-10-24T23:00:20+03:00', '2026-10-25T07:14:00+02:00'), 'fresh');
+assert.equal(at('2026-10-24T23:00:20+03:00', '2026-10-25T07:31:00+02:00'), 'stale');
+// відкритий застосунок: час після завантаження теж рахується (годинник телефона — лише як тривалість)
+{
+  const d = { ...data, last_success_at: '2026-11-27T07:00:16+02:00', server_now: '2026-11-27T07:05:00+02:00' };
+  assert.equal(S.freshness(d, 1000, 1000).state, 'fresh');
+  assert.equal(S.freshness(d, 1000, 1000 + 150 * 60000).state, 'stale');
+  assert.equal(Math.round(S.freshness(d, 1000, 1000).ageMin), 5);
+}
 assert.equal(S.fmtAge(0.2), 'щойно'); assert.equal(S.fmtAge(4), '4 хв тому'); assert.equal(S.fmtAge(180), '3 год тому'); assert.equal(S.fmtAge(4000), '3 дн. тому');
 assert.equal(S.fmtQty(7), '7'); assert.equal(S.fmtQty(2.5), '2,5');
 

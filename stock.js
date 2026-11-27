@@ -183,12 +183,48 @@
     return [{ m: model, role: it.unitType || null }];
   }
 
-  /* Свіжість даних: вік від останньої УСПІШНОЇ синхронізації (годинник сервера + час, що минув після завантаження). */
+  /* Розклад вивантаження з 1С: щодня кожні 2 год із 07:00 до 23:00 за Києвом (знято з stock_sync_log
+     2026-11-27). Змінять розклад на сервері 1С — змінити й тут. 'Europe/Kiev', а не Kyiv: стару назву
+     знають і старі телефони. */
+  const SYNC_SLOT_HOURS = [7, 9, 11, 13, 15, 17, 19, 21, 23];
+  const SYNC_EARLY_MS = 10 * 60000;     // прийшло трохи раніше свого часу — цей слот уже закрито
+  const SYNC_LATE_FRESH_MS = 15 * 60000;
+  const SYNC_LATE_STALE_MS = 30 * 60000;
+  const kyivClock = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Kiev', hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+
+  /* Київський настінний час мінус UTC для конкретної миті (враховує літній час). */
+  function kyivOffsetMs(ts) {
+    const p = {};
+    kyivClock.formatToParts(new Date(ts)).forEach(function (x) { p[x.type] = Number(x.value); });
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ts / 1000) * 1000;
+  }
+
+  /* Коли за розкладом мало прийти наступне вивантаження після вдалого о successMs. */
+  function nextSyncDue(successMs) {
+    const from = successMs + SYNC_EARLY_MS;
+    const offset = kyivOffsetMs(from);
+    const day = new Date(from + offset);
+    for (let add = 0; add <= 1; add++) {
+      for (let i = 0; i < SYNC_SLOT_HOURS.length; i++) {
+        const wall = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + add, SYNC_SLOT_HOURS[i]);
+        const ts = wall - kyivOffsetMs(wall - offset); // зсув на момент самого слота: уночі годинник могли перевести
+        if (ts > from) return ts;
+      }
+    }
+    return null;
+  }
+
+  /* Свіжість даних: чи прийшло чергове вивантаження ЗА РОЗКЛАДОМ. Просто вік тут не годиться: удень між
+     вивантаженнями 2 години, уночі 8. ageMin — вік останньої УСПІШНОЇ синхронізації для підписів
+     (годинник сервера + час, що минув після завантаження). */
   function freshness(data, fetchedAtMs, nowMs) {
     if (!data || !data.last_success_at) return { state: 'none', ageMin: null };
-    const base = (Date.parse(data.server_now) - Date.parse(data.last_success_at)) / 60000;
-    const ageMin = Math.max(0, base + (nowMs - fetchedAtMs) / 60000);
-    const state = ageMin <= Number(data.fresh_minutes) ? 'fresh' : (ageMin <= Number(data.stale_minutes) ? 'aging' : 'stale');
+    const successMs = Date.parse(data.last_success_at);
+    const serverNowMs = Date.parse(data.server_now) + (nowMs - fetchedAtMs);
+    const ageMin = Math.max(0, (serverNowMs - successMs) / 60000);
+    const lateMs = serverNowMs - nextSyncDue(successMs);
+    const state = lateMs <= SYNC_LATE_FRESH_MS ? 'fresh' : (lateMs <= SYNC_LATE_STALE_MS ? 'aging' : 'stale');
     return { state: state, ageMin: ageMin };
   }
 
